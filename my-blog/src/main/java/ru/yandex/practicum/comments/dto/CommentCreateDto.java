@@ -1,10 +1,14 @@
 package ru.yandex.practicum.comments.dto;
 
+import lombok.Builder;
+import lombok.Getter;
+import lombok.Setter;
+
+@Getter
+@Setter
 public class CommentCreateDto {
     private String text;
     private Long postId;
-
-    public CommentCreateDto() {}
 
     public CommentCreateDto(
             String text,
@@ -12,10 +16,4 @@ public class CommentCreateDto {
         this.text = text;
         this.postId = postId;
     }
-
-    public String getText() { return text; }
-    public void setText(String text) { this.text = text; }
-
-    public Long getPostId() { return postId; }
-    public void setPostId(Long postId) { this.postId = postId; }
 }
