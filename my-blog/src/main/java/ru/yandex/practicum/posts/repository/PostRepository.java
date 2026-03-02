@@ -7,13 +7,21 @@ import java.util.Optional;
 
 public interface PostRepository {
 
-    Post create(Post post);
+    Post createPost(Post post);
 
-    List<Post> getAllByText(String text);
+    Post updatePostById(Post newPost);
 
-    Optional<Post> getById(long postId);
+    List<Post> findPostsByTitleAndTags(String text, List<String> tags, int offset, int limit);
 
-    Post update(Post newPost);
+    List<Post> findPostsByTitleWithoutTags(String text, int offset, int limit);
 
-    void delete(long postId);
+    long countPostsByTitleAndTags(String text, List<String> tags);
+
+    long countPostsByTitleWithoutTags(String text);
+
+    Optional<Post> findPostById(long postId);
+
+    void deletePostById(long postId);
+
+    Optional<Post> addLikeToPost(long postId);
 }
