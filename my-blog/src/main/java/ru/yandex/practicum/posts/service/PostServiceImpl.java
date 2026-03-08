@@ -18,6 +18,7 @@ import ru.yandex.practicum.tags.model.Tag;
 import ru.yandex.practicum.tags.repository.TagRepository;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -67,22 +68,31 @@ public class PostServiceImpl implements PostService {
             String searchText,
             @Min(1) Integer pageNumber,
             @Min(1) @Max(10) Integer pageSize) {
-        boolean isTagSearch = isTagQuery(searchText);
 
         String titleSearch = titleSearch(searchText);
         List<String> tagsSearch = tagsSearch(searchText);
 
-        List<Post> posts = isTagSearch
-                ? postRepository.findPostsByTitleAndTags(titleSearch, tagsSearch, pageNumber * pageSize, pageSize)
-                : postRepository.findPostsByTitleWithoutTags(titleSearch, pageNumber * pageSize, pageSize);
+        boolean hasTags = !tagsSearch.isEmpty();
+        boolean hasTitleKeywords = !titleSearch.isEmpty();
 
-        long totalElements = isTagSearch
-                ? postRepository.countPostsByTitleAndTags(titleSearch, tagsSearch)
-                : postRepository.countPostsByTitleWithoutTags(titleSearch);
+        List<Post> posts;
+        long totalElements;
+
+        if (hasTags && hasTitleKeywords) {
+            posts = postRepository.findPostsByTitleAndTags(
+                    titleSearch, tagsSearch, pageNumber * pageSize, pageSize);
+            totalElements = postRepository.countPostsByTitleAndTags(titleSearch, tagsSearch);
+        } else if (hasTags) {
+            posts = postRepository.findPostsByTags(tagsSearch, pageNumber * pageSize, pageSize);
+            totalElements = postRepository.countPostsByTags(tagsSearch);
+        } else {
+            posts = postRepository.findPostsByTitleWithoutTags(titleSearch, pageNumber * pageSize, pageSize);
+            totalElements = postRepository.countPostsByTitleWithoutTags(titleSearch);
+        }
 
         boolean hasPrev = pageNumber > 0;
-        boolean hasNext = pageNumber < (totalElements - 1) / pageSize;
-        int lastPage = (int) ((totalElements - 1) / pageSize);
+        boolean hasNext = pageNumber < (totalElements + pageSize - 1) / pageSize;
+        int lastPage = (int) ((totalElements + pageSize- 1) / pageSize);
 
         return PostMapper.toPagedPostsResponse(posts, hasPrev, hasNext, lastPage);
     }
@@ -112,11 +122,9 @@ public class PostServiceImpl implements PostService {
         return PostMapper.toPostDto(post);
     }
 
-    private boolean isTagQuery(String searchText) {
-        return searchText != null && searchText.startsWith("#");
-    }
-
     private String titleSearch(String searchText) {
+        if (searchText == null || searchText.trim().isEmpty()) return "";
+
         return Arrays.stream(searchText.split(" "))
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
@@ -125,6 +133,8 @@ public class PostServiceImpl implements PostService {
     }
 
     private List<String> tagsSearch(String searchText) {
+        if (searchText == null || searchText.trim().isEmpty()) return Collections.emptyList();
+
         return Arrays.stream(searchText.split(" "))
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())

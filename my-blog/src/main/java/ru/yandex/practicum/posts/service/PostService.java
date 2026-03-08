@@ -4,9 +4,6 @@ import ru.yandex.practicum.posts.dto.PagedPostsResponse;
 import ru.yandex.practicum.posts.dto.PostCreateDto;
 import ru.yandex.practicum.posts.dto.PostDto;
 import ru.yandex.practicum.posts.dto.PostUpdateDto;
-import ru.yandex.practicum.posts.model.Post;
-
-import java.util.List;
 
 public interface PostService {
 
