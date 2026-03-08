@@ -11,13 +11,17 @@ public interface PostRepository {
 
     Post updatePostById(Post newPost);
 
-    List<Post> findPostsByTitleAndTags(String text, List<String> tags, int offset, int limit);
+    List<Post> findPostsByTitleAndTags(String titleSearch, List<String> tags, int offset, int limit);
 
-    List<Post> findPostsByTitleWithoutTags(String text, int offset, int limit);
+    List<Post> findPostsByTitleWithoutTags(String titleSearch, int offset, int limit);
 
-    long countPostsByTitleAndTags(String text, List<String> tags);
+    List<Post> findPostsByTags(List<String> tags, int offset, int limit);
 
-    long countPostsByTitleWithoutTags(String text);
+    long countPostsByTitleAndTags(String titleSearch, List<String> tags);
+
+    long countPostsByTitleWithoutTags(String titleSearch);
+
+    long countPostsByTags(List<String> tags);
 
     Optional<Post> findPostById(long postId);
 

@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
+import ru.yandex.practicum.annotations.EscapeForLike;
 import ru.yandex.practicum.comments.repository.CommentRepository;
 import ru.yandex.practicum.posts.mapper.PostWithTagsRowMapper;
 import ru.yandex.practicum.posts.mapper.PostWithoutTagsRowMapper;
@@ -64,34 +65,44 @@ public class PostRepositoryImpl implements PostRepository {
     }
 
     @Override
-    public List<Post> findPostsByTitleAndTags(String text, List<String> tags, int offset, int limit) {
+    public List<Post> findPostsByTitleAndTags(
+            @EscapeForLike String titleSearch, List<String> tags, int offset, int limit) {
         String sqlQuery = """
-            SELECT *
-                FROM (
-                    SELECT p.id, p.title, p.text, COUNT (pc.comment_id), p.likes_count
-                    FROM posts AS p
-                    LEFT JOIN posts_comments AS pc ON p.id = pc.post_id
-            WHERE p.id IN (
-                SELECT a.post_id
-                FROM (SELECT p.id
-                      FROM posts AS p
-                      WHERE p.title ILIKE CONCAT('%', :text, '%')) AS a
-                          JOIN (SELECT post_id, COUNT(pt.tag_id)
-                               FROM tags AS t LIKE ANY (ARRAY[:tags])
-                               GROUP BY pt.post_id
-                               HAVING COUNT(pt.tag_id) = :tags_count) AS b
-                               ON a.post_id = b.post_id
-                      GROUP BY a.post_id
-                      ORDER BY a.post_id
-                      OFFSET :offset LIMIT :limit)
-                      GROUP BY p.id) AS a
-            JOIN posts_tags AS pt ON a.post_id = pt.post_id
-            JOIN tags AS t ON pt.tag_id = t.tag_id
-            """;
+            SELECT
+                p.id,
+                p.title,
+                p.text,
+                COUNT (DISTINCT pc.comment_id) AS comments_count,
+                p.likes_count,
+                ARRAY_AGG(t.name) AS tags
+            FROM posts AS p
+            LEFT JOIN posts_comments AS pc ON p.id = pc.post_id
+            LEFT JOIN posts_tags AS pt ON p.id = pt.post_id
+            LEFT JOIN tags AS t ON t.id = pt.tag_id
+            WHERE (
+                :title_search IS NOT NULL
+                AND p.title ILIKE CONCAT('%', :title_search,'%')
+            )
+            AND (
+                :tags_count = 0
+                OR p.id IN (
+                    SELECT pt2.post_id
+                    FROM posts_tags AS pt2
+                    JOIN tags AS t2 ON pt2.tag_id = t2.id
+                    WHERE LOWER(DISTINCT t2.name) = ANY (:tags_array)
+                    GROUP BY pt2.post_id
+                    HAVING COUNT(DISTINCT t2.id) = :tags_count
+                )
+            )
+            GROUP BY p.id, p.title, p.text, p.likes_count
+            ORDER BY p.id
+            OFFSET :offset
+            LIMIT :limit
+        """;
 
         MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("text", text)
-                .addValue("tags", tags)
+                .addValue("title_search", titleSearch)
+                .addValue("tags_array", tags)
                 .addValue("tags_count", tags.size())
                 .addValue("offset", offset)
                 .addValue("limit", limit);
@@ -110,24 +121,29 @@ public class PostRepositoryImpl implements PostRepository {
     }
 
     @Override
-    public List<Post> findPostsByTitleWithoutTags(String text, int offset, int limit) {
+    public List<Post> findPostsByTitleWithoutTags(
+            @EscapeForLike String titleSearch, int offset, int limit) {
         String sqlQuery = """
-            SELECT *
-                FROM (SELECT p.id, p.title, p.text, COUNT(pc.comment_id), p.likes_count
-                      FROM posts AS p
-                      LEFT JOIN posts_comments AS pc ON p.id = pc.post_id
-                      WHERE p.id IN (SELECT p.id,
-                           FROM p AS p
-                           WHERE p.title ILIKE CONCAT('%', :text, '%')
-                           ORDER BY p.post_id
-                           OFFSET :offset LIMIT :limit)
-                      GROUP BY p.id) AS a
-            JOIN posts_tags AS pt ON a.post_id = pt.post_if
-            JOIN tags AS t ON pt.tags.tag_id = t.tag_id
-            """;
+        SELECT
+                p.id,
+                p.title,
+                p.text,
+                COUNT (DISTINCT pc.comment_id) AS comments_count,
+                p.likes_count
+        FROM posts AS p
+        LEFT JOIN posts_comments AS pc ON p.id = pc.post_id
+        WHERE (
+                :title_search IS NOT NULL
+                AND p.title ILIKE CONCAT('%', :title_search,'%')
+            )
+        GROUP BY p.id, p.title, p.text, p.likes_count
+        ORDER BY p.id
+        OFFSET :offset
+        LIMIT :limit
+        """;
 
         MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("text", text)
+                .addValue("title_search", titleSearch)
                 .addValue("offset", offset)
                 .addValue("limit", limit);
 
@@ -145,23 +161,63 @@ public class PostRepositoryImpl implements PostRepository {
     }
 
     @Override
-    public long countPostsByTitleAndTags(String text, List<String> tags) {
+    public List<Post> findPostsByTags(List<String> tags, int offset, int limit) {
         String sqlQuery = """
-            SELECT COUNT(DISTINCT a.post_id)
-                FROM (SELECT p.id
-                      FROM posts AS p
-                      WHERE p.title ILIKE CONCAT('%', :text, '%')) AS a
-            JOIN (SELECT post_id, COUNT (pt.tag_id)
-                  FROM tags AS t
-                  JOIN posts_tags AS pt ON t.id = pt.tag_id
-                  WHERE t.tag LIKE ANY (ARRAY [:tags])
-                  GROUP BY pt.post_id
-                  HAVING COUNT (pt.tag_id) = :tags_count) AS b
-            ON a.post_id = b.post_id
+            SELECT
+                p.id,
+                p.title,
+                p.text,
+                COUNT (DISTINCT pc.comment_id) AS comments_count,
+                p.likes_count,
+                ARRAY_AGG(DISTINCT t.name) AS tags
+            FROM posts AS p
+            LEFT JOIN posts_comments AS pc ON p.id = pc.post_id
+            LEFT JOIN posts_tags AS pt ON p.id = pt.post_id
+            LEFT JOIN tags AS t ON t.id = pt.tag_id
+            WHERE p.id IN (
+                SELECT pt2.post_id
+                FROM posts_tags AS pt2
+                JOIN tags AS t2 ON pt2.tag_id = t2.id
+                WHERE LOWER(t2.name) = ANY (:tags_array)
+                GROUP BY pt2.post_id
+                HAVING COUNT(DISTINCT t2.id) = :tags_count
+            )
+            GROUP BY p.id, p.title, p.text, p.likes_count
+            ORDER BY p.id
+            OFFSET :offset
+            LIMIT :limit
+        """;
+
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("tags_array", tags)
+                .addValue("tags_count", tags.size())
+                .addValue("offset", offset)
+                .addValue("limit", limit);
+
+        List<Post> posts = jdbcOperations.query(sqlQuery, params, new PostWithTagsRowMapper());
+
+
+        return List.of();
+    }
+
+    @Override
+    public long countPostsByTitleAndTags(@EscapeForLike String titleSearch, List<String> tags) {
+        String sqlQuery = """
+                SELECT COUNT(*) AS total_posts
+                FROM posts AS p
+                WHERE p.title ILIKE CONCAT('%', :title_search, '%')
+                  AND p.id IN (
+                    SELECT pt2.post_id
+                    FROM posts_tags AS pt2
+                    JOIN tags AS t2 ON pt2.tag_id = t2.id
+                    WHERE LOWER(t2.name) = ANY(:tags_array)
+                    GROUP BY pt2.post_id
+                    HAVING COUNT(DISTINCT t2.id) = :tags_count
+                  );
             """;
 
         MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("text", text)
+                .addValue("text", titleSearch)
                 .addValue("tags", tags)
                 .addValue("tags_count", tags.size());
 
@@ -169,13 +225,29 @@ public class PostRepositoryImpl implements PostRepository {
     }
 
     @Override
-    public long countPostsByTitleWithoutTags(String text) {
+    public long countPostsByTitleWithoutTags(String titleSearch) {
         String sqlQuery = """
-                SELECT COUNT(p.id)
+                SELECT COUNT(*) AS total_posts
                 FROM posts AS p
-                WHERE pt.tag ILIKE CONCAT('%', :text, '%')
+                WHERE p.title ILIKE CONCAT('%', :title_search, '%');
                 """;
-        MapSqlParameterSource params = new MapSqlParameterSource("text", text);
+        MapSqlParameterSource params = new MapSqlParameterSource("title_search", titleSearch);
+        return jdbcOperations.queryForObject(sqlQuery, params, Long.class);
+    }
+
+    @Override
+    public long countPostsByTags(List<String> tags) {
+        String sqlQuery = """
+                SELECT COUNT(DISTINCT pt.post_id) AS total_posts
+                FROM posts_tags AS pt
+                JOIN tags AS t ON pt.tag_id = t.id
+                WHERE LOWER(t.name) = ANY(:tags_array)
+                GROUP BY pt.post_id
+                HAVING COUNT(DISTINCT t.id) = :tags_count;
+                """;
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("tags_array", tags)
+                .addValue("tags_count", tags.size());
         return jdbcOperations.queryForObject(sqlQuery, params, Long.class);
     }
 
