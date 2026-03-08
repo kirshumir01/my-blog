@@ -1,8 +1,8 @@
 package ru.yandex.practicum.posts.mapper;
 
+import org.springframework.jdbc.core.RowMapper;
 import ru.yandex.practicum.posts.model.Post;
 
-import org.springframework.jdbc.core.RowMapper;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 

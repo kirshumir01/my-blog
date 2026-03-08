@@ -1,6 +1,5 @@
 package ru.yandex.practicum.comments.dto;
 
-import lombok.Builder;
 import lombok.Getter;
 import lombok.Setter;
 

@@ -1,8 +1,6 @@
 package ru.yandex.practicum.tags.mapper;
 
 import org.springframework.jdbc.core.RowMapper;
-import org.springframework.stereotype.Component;
-import ru.yandex.practicum.comments.model.Comment;
 import ru.yandex.practicum.tags.model.Tag;
 
 import java.sql.ResultSet;

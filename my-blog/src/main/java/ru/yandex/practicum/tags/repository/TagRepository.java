@@ -3,7 +3,6 @@ package ru.yandex.practicum.tags.repository;
 import ru.yandex.practicum.tags.model.Tag;
 
 import java.util.List;
-import java.util.Optional;
 
 public interface TagRepository {
 
