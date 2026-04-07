@@ -7,9 +7,9 @@ import java.util.Optional;
 
 public interface PostRepository {
 
-    Post createPost(Post post);
+    Optional<Post> createPost(Post post);
 
-    Post updatePostById(Post newPost);
+    Optional<Post> updatePostById(Post newPost);
 
     List<Post> findPostsByTitleAndTags(String titleSearch, List<String> tags, int offset, int limit);
 
@@ -25,7 +25,7 @@ public interface PostRepository {
 
     Optional<Post> findPostById(long postId);
 
-    void deletePostById(long postId);
+    int deletePostById(long postId);
 
     Optional<Post> addLikeToPost(long postId);
 }

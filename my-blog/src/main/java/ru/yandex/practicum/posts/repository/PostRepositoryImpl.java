@@ -7,17 +7,11 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 import ru.yandex.practicum.annotations.EscapeForLike;
-import ru.yandex.practicum.comments.repository.CommentRepository;
-import ru.yandex.practicum.posts.mapper.PostWithTagsRowMapper;
-import ru.yandex.practicum.posts.mapper.PostWithoutTagsRowMapper;
+import ru.yandex.practicum.posts.mapper.PostRowMapper;
 import ru.yandex.practicum.posts.model.Post;
-import ru.yandex.practicum.tags.repository.TagRepository;
+import ru.yandex.practicum.tags.model.Tag;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 
 @Repository
 public class PostRepositoryImpl implements PostRepository {
@@ -25,12 +19,12 @@ public class PostRepositoryImpl implements PostRepository {
     private final NamedParameterJdbcOperations jdbcOperations;
 
     public PostRepositoryImpl(
-            NamedParameterJdbcOperations jdbcOperations, TagRepository tagRepository, CommentRepository commentRepository) {
+            NamedParameterJdbcOperations jdbcOperations) {
         this.jdbcOperations = jdbcOperations;
     }
 
     @Override
-    public Post createPost(Post post) {
+    public Optional<Post> createPost(Post post) {
         String sqlQuery = """
                INSERT INTO posts (title, text)
                VALUES (:title, :text)
@@ -44,250 +38,377 @@ public class PostRepositoryImpl implements PostRepository {
         jdbcOperations.update(sqlQuery, params, keyHolder);
         long postId = Objects.requireNonNull(keyHolder.getKey()).longValue();
         post.setId(postId);
-        return post;
+        return Optional.of(post);
     }
 
     @Override
-    public Post updatePostById(Post newPost) {
+    public Optional<Post> updatePostById(Post newPost) {
         String sqlQuery = """
-               UPDATE posts
-               SET title = :title, text = :text
-               WHERE id = :postId
-               """;
+           UPDATE posts
+           SET title = :title, text = :text
+           WHERE id = :postId
+           """;
 
         SqlParameterSource postParams = new MapSqlParameterSource()
                 .addValue("title", newPost.getTitle())
                 .addValue("text", newPost.getText())
                 .addValue("postId", newPost.getId());
 
-        jdbcOperations.update(sqlQuery, postParams);
-        return newPost;
-    }
+        int updatedRows = jdbcOperations.update(sqlQuery, postParams);
 
-    @Override
-    public List<Post> findPostsByTitleAndTags(
-            @EscapeForLike String titleSearch, List<String> tags, int offset, int limit) {
-        String sqlQuery = """
-            SELECT
-                p.id,
-                p.title,
-                p.text,
-                COUNT (DISTINCT pc.comment_id) AS comments_count,
-                p.likes_count,
-                ARRAY_AGG(t.name) AS tags
-            FROM posts AS p
-            LEFT JOIN posts_comments AS pc ON p.id = pc.post_id
-            LEFT JOIN posts_tags AS pt ON p.id = pt.post_id
-            LEFT JOIN tags AS t ON t.id = pt.tag_id
-            WHERE (
-                :title_search IS NOT NULL
-                AND p.title ILIKE CONCAT('%', :title_search,'%')
-            )
-            AND (
-                :tags_count = 0
-                OR p.id IN (
-                    SELECT pt2.post_id
-                    FROM posts_tags AS pt2
-                    JOIN tags AS t2 ON pt2.tag_id = t2.id
-                    WHERE LOWER(DISTINCT t2.name) = ANY (:tags_array)
-                    GROUP BY pt2.post_id
-                    HAVING COUNT(DISTINCT t2.id) = :tags_count
-                )
-            )
-            GROUP BY p.id, p.title, p.text, p.likes_count
-            ORDER BY p.id
-            OFFSET :offset
-            LIMIT :limit
-        """;
-
-        MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("title_search", titleSearch)
-                .addValue("tags_array", tags)
-                .addValue("tags_count", tags.size())
-                .addValue("offset", offset)
-                .addValue("limit", limit);
-
-        List<Post> posts = jdbcOperations.query(sqlQuery, params, new PostWithTagsRowMapper());
-        HashMap<Long, Post> postsMap = new HashMap<>();
-
-        for (Post post : posts) {
-            if (postsMap.containsKey(post.getId())) {
-                postsMap.get(post.getId()).getTags().add(post.getTags().getFirst());
-            } else {
-                postsMap.put(post.getId(), post);
-            }
+        if (updatedRows == 0) {
+            return Optional.empty();
         }
-        return new ArrayList<>(postsMap.values());
+
+        return findPostById(newPost.getId());
     }
 
     @Override
     public List<Post> findPostsByTitleWithoutTags(
             @EscapeForLike String titleSearch, int offset, int limit) {
-        String sqlQuery = """
-        SELECT
-                p.id,
-                p.title,
-                p.text,
-                COUNT (DISTINCT pc.comment_id) AS comments_count,
-                p.likes_count
-        FROM posts AS p
-        LEFT JOIN posts_comments AS pc ON p.id = pc.post_id
-        WHERE (
-                :title_search IS NOT NULL
-                AND p.title ILIKE CONCAT('%', :title_search,'%')
-            )
-        GROUP BY p.id, p.title, p.text, p.likes_count
-        ORDER BY p.id
-        OFFSET :offset
-        LIMIT :limit
-        """;
-
-        MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("title_search", titleSearch)
-                .addValue("offset", offset)
-                .addValue("limit", limit);
-
-        List<Post> posts = jdbcOperations.query(sqlQuery, params, new PostWithoutTagsRowMapper());
-        HashMap<Long, Post> postsMap = new HashMap<>();
-
-        for (Post post : posts) {
-            if (postsMap.containsKey(post.getId())) {
-                postsMap.get(post.getId()).getTags().add(post.getTags().getFirst());
-            } else {
-                postsMap.put(post.getId(), post);
-            }
-        }
-        return new ArrayList<>(postsMap.values());
+        return findPosts(normalizeWords(titleSearch), List.of(), true, offset, limit);
     }
 
     @Override
     public List<Post> findPostsByTags(List<String> tags, int offset, int limit) {
-        String sqlQuery = """
-            SELECT
-                p.id,
-                p.title,
-                p.text,
-                COUNT (DISTINCT pc.comment_id) AS comments_count,
-                p.likes_count,
-                ARRAY_AGG(DISTINCT t.name) AS tags
-            FROM posts AS p
-            LEFT JOIN posts_comments AS pc ON p.id = pc.post_id
-            LEFT JOIN posts_tags AS pt ON p.id = pt.post_id
-            LEFT JOIN tags AS t ON t.id = pt.tag_id
-            WHERE p.id IN (
-                SELECT pt2.post_id
-                FROM posts_tags AS pt2
-                JOIN tags AS t2 ON pt2.tag_id = t2.id
-                WHERE LOWER(t2.name) = ANY (:tags_array)
-                GROUP BY pt2.post_id
-                HAVING COUNT(DISTINCT t2.id) = :tags_count
-            )
-            GROUP BY p.id, p.title, p.text, p.likes_count
-            ORDER BY p.id
-            OFFSET :offset
-            LIMIT :limit
-        """;
+        return findPosts(List.of(), normalizeTags(tags), false, offset, limit);
+    }
 
-        MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("tags_array", tags)
-                .addValue("tags_count", tags.size())
-                .addValue("offset", offset)
-                .addValue("limit", limit);
-
-        List<Post> posts = jdbcOperations.query(sqlQuery, params, new PostWithTagsRowMapper());
-
-
-        return List.of();
+    @Override
+    public List<Post> findPostsByTitleAndTags(
+            @EscapeForLike String titleSearch, List<String> tags, int offset, int limit) {
+        return findPosts(normalizeWords(titleSearch), normalizeTags(tags), false, offset, limit);
     }
 
     @Override
     public long countPostsByTitleAndTags(@EscapeForLike String titleSearch, List<String> tags) {
-        String sqlQuery = """
-                SELECT COUNT(*) AS total_posts
-                FROM posts AS p
-                WHERE p.title ILIKE CONCAT('%', :title_search, '%')
-                  AND p.id IN (
-                    SELECT pt2.post_id
-                    FROM posts_tags AS pt2
-                    JOIN tags AS t2 ON pt2.tag_id = t2.id
-                    WHERE LOWER(t2.name) = ANY(:tags_array)
-                    GROUP BY pt2.post_id
-                    HAVING COUNT(DISTINCT t2.id) = :tags_count
-                  );
-            """;
+        List<String> searchingWords = normalizeWords(titleSearch);
+        List<String> normalizedTags = normalizeTags(tags);
 
-        MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("text", titleSearch)
-                .addValue("tags", tags)
-                .addValue("tags_count", tags.size());
+        StringBuilder sqlQuery = new StringBuilder("""
+        SELECT COUNT(*)
+        FROM posts p
+        WHERE 1 = 1
+        """);
 
-        return jdbcOperations.queryForObject(sqlQuery, params, Long.class);
+        MapSqlParameterSource params = new MapSqlParameterSource();
+
+        if (!normalizedTags.isEmpty()) {
+            sqlQuery.append("""
+            AND EXISTS (
+                SELECT 1
+                FROM posts_tags pt
+                JOIN tags t ON t.id = pt.tag_id
+                WHERE pt.post_id = p.id
+                  AND LOWER(t.name) IN (:tags)
+            )
+            """);
+            params.addValue("tags", normalizedTags);
+        }
+
+        if (!searchingWords.isEmpty()) {
+            sqlQuery.append("AND (\n");
+            for (int i = 0; i < searchingWords.size(); i++) {
+                if (i > 0) {
+                    sqlQuery.append(" OR ");
+                }
+                sqlQuery.append("LOWER(p.title) LIKE :word").append(i);
+                params.addValue("word" + i, "%" + searchingWords.get(i) + "%");
+            }
+            sqlQuery.append("\n)\n");
+        }
+
+        Long count = jdbcOperations.queryForObject(sqlQuery.toString(), params, Long.class);
+
+        return count == null ? 0 : count;
     }
 
     @Override
     public long countPostsByTitleWithoutTags(String titleSearch) {
-        String sqlQuery = """
-                SELECT COUNT(*) AS total_posts
-                FROM posts AS p
-                WHERE p.title ILIKE CONCAT('%', :title_search, '%');
-                """;
-        MapSqlParameterSource params = new MapSqlParameterSource("title_search", titleSearch);
-        return jdbcOperations.queryForObject(sqlQuery, params, Long.class);
+        List<String> searchingWords = Arrays.stream(titleSearch.split("\\s+"))
+                .map(String::trim)
+                .filter(word -> !word.isEmpty())
+                .map(String::toLowerCase)
+                .toList();
+
+        StringBuilder sqlQuery = new StringBuilder("""
+            SELECT COUNT(*)
+            FROM posts p
+            WHERE 1 = 1
+            """);
+
+        MapSqlParameterSource params = new MapSqlParameterSource();
+
+        for (int i = 0; i < searchingWords.size(); i++) {
+            sqlQuery.append(" AND LOWER(p.title) LIKE :word").append(i);
+            params.addValue("word" + i, "%" + searchingWords.get(i) + "%");
+        }
+
+        Long count = jdbcOperations.queryForObject(sqlQuery.toString(), params, Long.class);
+
+        return count == null ? 0 : count;
     }
 
     @Override
     public long countPostsByTags(List<String> tags) {
         String sqlQuery = """
-                SELECT COUNT(DISTINCT pt.post_id) AS total_posts
-                FROM posts_tags AS pt
-                JOIN tags AS t ON pt.tag_id = t.id
-                WHERE LOWER(t.name) = ANY(:tags_array)
-                GROUP BY pt.post_id
-                HAVING COUNT(DISTINCT t.id) = :tags_count;
+                SELECT COUNT(*)
+                FROM posts AS p
+                WHERE EXISTS (
+                    SELECT 1
+                    FROM posts_tags AS pt
+                    JOIN tags AS t ON t.id = pt.tag_id
+                    WHERE pt.post_id = p.id
+                        AND LOWER(t.name) IN (:tags)
+                )
                 """;
+
+        List<String> normalizedTags = tags.stream()
+                                .map(String::trim)
+                                .filter(s -> !s.isEmpty())
+                                .map(String::toLowerCase)
+                                .toList();
+
         MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("tags_array", tags)
-                .addValue("tags_count", tags.size());
-        return jdbcOperations.queryForObject(sqlQuery, params, Long.class);
+                .addValue("tags", normalizedTags);
+
+        Long count = jdbcOperations.queryForObject(sqlQuery, params, Long.class);
+
+        return count == null ? 0 : count;
     }
 
     @Override
     public Optional<Post> findPostById(long postId) {
-        String sqlQuery= """
-                SELECT
-                    p.id,
-                    p.title,
-                    p.text,
-                    p.likes_count,
-                    COUNT(DISTINCT pc.comment_id) AS comments_count,
-                    ARRAY_AGG(t.name) AS tags
-                FROM posts AS p
-                LEFT OUTER JOIN posts_comments AS pc ON p.id = pc.post_id
-                LEFT OUTER JOIN posts_tags AS pt ON p.id = pt.post_id
-                LEFT OUTER JOIN tags AS t ON pt.tag_id = t.id
-                WHERE p.id = :postId
-                GROUP BY p.post_id, p.title, p.text, p.likes_count
-                """;
+        String sqlQuery = """
+            SELECT
+                p.id,
+                p.title,
+                p.text,
+                p.likes_count,
+                (
+                    SELECT COUNT(*)
+                    FROM comments AS c
+                    WHERE c.post_id = p.id
+                ) AS comments_count
+            FROM posts AS p
+            WHERE p.id = :postId
+            """;
 
         SqlParameterSource params = new MapSqlParameterSource("postId", postId);
-        return jdbcOperations.query(sqlQuery, params, new PostWithoutTagsRowMapper()).stream().findFirst();
+
+        List<Post> posts = jdbcOperations.query(sqlQuery, params, new PostRowMapper());
+
+        loadTagsForPosts(posts);
+
+        return posts.stream().findFirst();
     }
 
     @Override
-    public void deletePostById(long postId) {
+    public int deletePostById(long postId) {
         String sqlQuery = "DELETE FROM posts WHERE id = :postId";
 
         SqlParameterSource params = new MapSqlParameterSource("postId", postId);
-        jdbcOperations.update(sqlQuery, params);
+
+        return jdbcOperations.update(sqlQuery, params);
     }
 
     @Override
     public Optional<Post> addLikeToPost(long postId) {
+        String updateQuery = """
+        UPDATE posts
+        SET likes_count = (likes_count + 1)
+        WHERE id = :postId
+        """;
+
+        SqlParameterSource params = new MapSqlParameterSource()
+                .addValue("postId", postId);
+        int updatedRows = jdbcOperations.update(updateQuery, params);
+
+        if (updatedRows == 0) {
+            return Optional.empty();
+        }
+
+        return findPostById(postId);
+    }
+
+    private List<Post> findPosts(
+            List<String> words,
+            List<String> tags,
+            boolean matchAllWords,
+            int offset,
+            int limit) {
+
+        StringBuilder sqlQuery = new StringBuilder(baseSelectQuery());
+        MapSqlParameterSource params = baseParams(offset, limit);
+
+        appendTagsExistsCondition(sqlQuery, params, tags);
+
+        if (matchAllWords) {
+            appendTitleConditionAllWords(sqlQuery, params, words);
+        } else {
+            appendTitleConditionAnyWord(sqlQuery, params, words);
+        }
+
+        appendOrderAndPaging(sqlQuery);
+
+        List<Post> posts = jdbcOperations.query(sqlQuery.toString(), params, new PostRowMapper());
+
+        loadTagsForPosts(posts);
+
+        return posts;
+    }
+
+    private List<String> normalizeWords(String titleSearch) {
+        if (titleSearch == null || titleSearch.isBlank()) {
+            return List.of();
+        }
+
+        return Arrays.stream(titleSearch.split("\\s+"))
+                .map(String::trim)
+                .filter(word -> !word.isEmpty())
+                .map(String::toLowerCase)
+                .toList();
+    }
+
+    private List<String> normalizeTags(List<String> tags) {
+        if (tags == null || tags.isEmpty()) {
+            return List.of();
+        }
+
+        return tags.stream()
+                .map(String::trim)
+                .filter(tag -> !tag.isEmpty())
+                .map(String::toLowerCase)
+                .toList();
+    }
+
+    private String baseSelectQuery() {
+        return """
+        SELECT
+            p.id,
+            p.title,
+            p.text,
+            p.likes_count,
+            (
+                SELECT COUNT(*)
+                FROM comments AS c
+                WHERE c.post_id = p.id
+            ) AS comments_count
+        FROM posts p
+        WHERE 1 = 1
+        """;
+    }
+
+    private MapSqlParameterSource baseParams(int offset, int limit) {
+        return new MapSqlParameterSource()
+                .addValue("offset", offset)
+                .addValue("limit", limit);
+    }
+
+    private void appendTagsExistsCondition(
+            StringBuilder sqlQuery,
+            MapSqlParameterSource params,
+            List<String> tags) {
+
+        if (tags == null || tags.isEmpty()) {
+            return;
+        }
+
+        sqlQuery.append("""
+        AND EXISTS (
+            SELECT 1
+            FROM posts_tags pt
+            JOIN tags t ON t.id = pt.tag_id
+            WHERE pt.post_id = p.id
+              AND LOWER(t.name) IN (:tags)
+        )
+        """);
+
+        params.addValue("tags", tags);
+    }
+
+    private void appendTitleConditionAllWords(
+            StringBuilder sqlQuery,
+            MapSqlParameterSource params,
+            List<String> words) {
+
+        if (words == null || words.isEmpty()) {
+            return;
+        }
+
+        for (int i = 0; i < words.size(); i++) {
+            sqlQuery.append("AND LOWER(p.title) LIKE :word").append(i).append("\n");
+            params.addValue("word" + i, "%" + words.get(i) + "%");
+        }
+    }
+
+    private void appendTitleConditionAnyWord(
+            StringBuilder sqlQuery,
+            MapSqlParameterSource params,
+            List<String> words) {
+
+        if (words == null || words.isEmpty()) {
+            return;
+        }
+
+        sqlQuery.append("AND (\n");
+
+        for (int i = 0; i < words.size(); i++) {
+            if (i > 0) {
+                sqlQuery.append(" OR ");
+            }
+            sqlQuery.append("LOWER(p.title) LIKE :word").append(i);
+            params.addValue("word" + i, "%" + words.get(i) + "%");
+        }
+
+        sqlQuery.append("\n)\n");
+    }
+
+    private void appendOrderAndPaging(StringBuilder sqlQuery) {
+        sqlQuery.append("""
+        ORDER BY p.id
+        LIMIT :limit
+        OFFSET :offset
+        """);
+    }
+
+    private void loadTagsForPosts(List<Post> posts) {
+        if (posts==null || posts.isEmpty()) {
+            return;
+        }
+
+        List<Long> postIds = posts.stream()
+                .map(Post::getId)
+                .toList();
+
         String sqlQuery = """
-                UPDATE posts SET likes_count = likes_count + 1 WHERE post_id = :postId
+                SELECT
+                    pt.post_id,
+                    t.id AS tag_id,
+                    t.name AS tag_name
+                FROM posts_tags AS pt
+                JOIN tags AS t ON t.id = pt.tag_id
+                WHERE pt.post_id IN (:postIds)
+                ORDER BY pt.post_id, t.id
                 """;
 
-        SqlParameterSource params = new MapSqlParameterSource("postId", postId);
-        return jdbcOperations.query(sqlQuery, params, new PostWithoutTagsRowMapper()).stream().findFirst();
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("postIds", postIds);
+
+        Map<Long, List<Tag>> tagsByPostId = new HashMap<>();
+
+        jdbcOperations.query(sqlQuery, params, rs -> {
+            long postId = rs.getLong("post_id");
+
+            Tag tag = new Tag();
+            tag.setId(rs.getLong("tag_id"));
+            tag.setName(rs.getString("tag_name"));
+
+            tagsByPostId.computeIfAbsent(postId, k -> new ArrayList<>()).add(tag);
+        });
+
+        for (Post post : posts) {
+            post.setTags(tagsByPostId.getOrDefault(post.getId(), Collections.emptyList()));
+        }
     }
 }
