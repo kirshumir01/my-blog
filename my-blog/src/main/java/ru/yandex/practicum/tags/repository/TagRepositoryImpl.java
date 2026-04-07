@@ -10,8 +10,10 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.yandex.practicum.tags.mapper.TagRowMapper;
 import ru.yandex.practicum.tags.model.Tag;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 @Repository
 public class TagRepositoryImpl implements TagRepository {
@@ -26,76 +28,132 @@ public class TagRepositoryImpl implements TagRepository {
     @Override
     @Transactional
     public List<Tag> saveTagsByPostId(long postId, List<Tag> tags) {
-        tags.forEach(tag -> saveSingleTag(postId, tag));
-        return tags;
+        if (tags == null || tags.isEmpty()) {
+            return List.of();
+        }
+
+        List<String> normalizedTagNames = tags.stream()
+                .filter(Objects::nonNull)
+                .map(Tag::getName)
+                .map(this::normalizeTagName)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+
+        List<Tag> result = new ArrayList<>();
+
+        for (String tagName : normalizedTagNames) {
+            Tag tag = findTagByName(tagName).orElseGet(() -> createTag(tagName));
+            addTagToPostIfAbsent(postId, tag.getId());
+            result.add(tag);
+        }
+
+        return result;
     }
 
     @Override
     @Transactional
-    public List<Tag> updateTagsByPostId(long postId, List<Tag> tags) {
-        tags.forEach(tag -> updateSingleTag(postId, tag));
-        return tags;
+    public List<Tag> updateTagsByPostId(long postId, List<String> tagNames) {
+        deletePostTagLinks(postId);
+
+        if (tagNames == null || tagNames.isEmpty()) {
+            return List.of();
+        }
+
+        List<String> normalizedTagNames = tagNames.stream()
+                .map(this::normalizeTagName)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+
+        List<Tag> result = new ArrayList<>();
+
+        for (String tagName : normalizedTagNames) {
+            Tag tag = findTagByName(tagName).orElseGet(() -> createTag(tagName));
+            addTagToPostIfAbsent(postId, tag.getId());
+            result.add(tag);
+        }
+
+        return result;
     }
 
-    @Override
-    @Transactional(readOnly = true)
-    public List<Tag> getTagsByPostId(long postId) {
-        String sqlQuery = """
-                SELECT *
-                FROM tags AS t
-                JOIN posts_tags AS pt ON pt.post_id = t.post_id
+    private void deletePostTagLinks(long postId) {
+        String sql = """
+                DELETE FROM posts_tags
                 WHERE post_id = :postId
                 """;
 
         SqlParameterSource params = new MapSqlParameterSource("postId", postId);
-
-        return jdbcOperations.query(sqlQuery, params, new TagRowMapper());
+        jdbcOperations.update(sql, params);
     }
 
-    @Override
-    @Transactional
-    public void deleteTagsByPostId(long postId) {
-        String sqlQuery = "DELETE FROM posts_tags WHERE post_id = :postId";
-        SqlParameterSource params = new MapSqlParameterSource("postId", postId);
-        jdbcOperations.update(sqlQuery, params);
+    private Optional<Tag> findTagByName(String name) {
+        String sql = """
+                SELECT id, name
+                FROM tags
+                WHERE lower(name) = :name
+                """;
+
+        SqlParameterSource params = new MapSqlParameterSource("name", name);
+
+        return jdbcOperations.query(sql, params, new TagRowMapper())
+                .stream()
+                .findFirst();
     }
 
-    private void saveSingleTag(long postId, Tag tag) {
-        String sqlQuery = """
-                INSERT INTO tags (name)
+    private Tag createTag(String name) {
+        String sql = """
+                INSERT INTO tags(name)
                 VALUES (:name)
                 """;
 
-        SqlParameterSource params = new MapSqlParameterSource("name", tag.getName());
-
         KeyHolder keyHolder = new GeneratedKeyHolder();
-        jdbcOperations.update(sqlQuery, params, keyHolder);
-        long tagId = Objects.requireNonNull(keyHolder.getKey()).longValue();
+        SqlParameterSource params = new MapSqlParameterSource("name", name);
 
-        String sqlQuery2 = """
-                INSERT INTO posts_tags (post_id, tag_id)
-                VALUES (:postId, :tagId)
+        jdbcOperations.update(sql, params, keyHolder, new String[]{"id"});
+
+        Number key = keyHolder.getKey();
+
+        if (key == null) {
+            throw new IllegalStateException("Failed to create tag: " + name);
+        }
+
+        return Tag.builder()
+                .id(key.longValue())
+                .name(name)
+                .build();
+    }
+
+    private void addTagToPostIfAbsent(long postId, long tagId) {
+        String existsSql = """
+                SELECT COUNT(*)
+                FROM posts_tags
+                WHERE post_id = :postId AND tag_id = :tagId
                 """;
 
-        SqlParameterSource params2 = new MapSqlParameterSource()
+        SqlParameterSource existsParams = new MapSqlParameterSource()
                 .addValue("postId", postId)
                 .addValue("tagId", tagId);
 
-        jdbcOperations.update(sqlQuery2, params2);
-    }
+        Integer count = jdbcOperations.queryForObject(existsSql, existsParams, Integer.class);
+        if (count != null && count > 0) {
+            return;
+        }
 
-    private void updateSingleTag(long postId, Tag tag) {
-        String sqlQuery = """
-                UPDATE tags
-                SET name = :name
-                WHERE tags.id = :tagId AND posts_tags.post_id = :postId
+        String insertSql = """
+                INSERT INTO posts_tags(post_id, tag_id)
+                VALUES (:postId, :tagId)
                 """;
 
-        SqlParameterSource params = new MapSqlParameterSource()
-                .addValue("name", tag.getName())
-                .addValue("tagId", tag.getId())
-                .addValue("postId", postId);
+        jdbcOperations.update(insertSql, existsParams);
+    }
 
-        jdbcOperations.update(sqlQuery, params);
+    private String normalizeTagName(String name) {
+        if (name == null) {
+            return null;
+        }
+
+        String normalized = name.trim().toLowerCase();
+        return normalized.isEmpty() ? null : normalized;
     }
 }

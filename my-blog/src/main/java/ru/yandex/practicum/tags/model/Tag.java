@@ -2,6 +2,7 @@ package ru.yandex.practicum.tags.model;
 
 import lombok.Builder;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.util.Objects;
@@ -9,6 +10,7 @@ import java.util.Objects;
 @Builder
 @Getter
 @Setter
+@NoArgsConstructor
 public class Tag {
     private Long id;
     private String name;
@@ -38,7 +40,7 @@ public class Tag {
 
     @Override
     public String toString() {
-        return "Taf{" +
+        return "Tag{" +
                 "id=" + id +
                 ", name='" + Objects.toString(name, "") + '}';
     }
