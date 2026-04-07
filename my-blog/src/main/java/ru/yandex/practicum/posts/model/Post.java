@@ -2,6 +2,7 @@ package ru.yandex.practicum.posts.model;
 
 import lombok.Builder;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
 import lombok.Setter;
 import ru.yandex.practicum.tags.model.Tag;
 
@@ -11,6 +12,7 @@ import java.util.Objects;
 @Builder
 @Getter
 @Setter
+@NoArgsConstructor
 public class Post {
     private Long id;
     private String title;
