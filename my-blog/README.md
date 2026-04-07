@@ -17,16 +17,10 @@ ___
 - фреймворк для тестирования приложения: **JUnit 5.10.2**;
 - контейнер сервлетов: **Apache Tomcat 10.1.52**.
 
-## Структура проекта
-___
-
-ЗАПОЛНИТЬ!!!
-
-
 ## Схема базы данных приложения
 ___
 
-![DB-diagram](https://github.com/kirshumir01/my-blog/blob/main/DB-diagram.png)
+![DB-diagram](https://github.com/kirshumir01/my-blog/blob/main/db/DB-diagram.png)
 
 ## Структура API
 
@@ -43,29 +37,6 @@ ___
 - `GET /api/posts/{postId}/comments` — получить все комментарии поста
 - `GET /api/posts/{postId}/comments/{commentId}` — получить комментарий по ID
 - `DELETE /api/posts/{postId}/comments/{commentId}` — удалить комментарий
-
-## Спецификация API
-
-Спецификация OpenAPI/Swagger:
-- (https://github.com/kirshumir01/my-blog/blob/main/my-blog-spec.json);
-
-<br>
-
-<details>
-
-<summary> Как открыть спецификацию с помощью редактора Swagger? </summary>
-
-1. Скопируйте выбранную ссылку на файл спецификации:
-
-   ```shell
-   https://github.com/kirshumir01/my-blog/blob/main/my-blog-spec.json
-   ```
-
-3. Откройте онлайн-версию редактора [Swagger](https://editor-next.swagger.io).
-4. На верхней панели выберите меню File -> Import URL.
-3. Вставьте скопированную ссылку в текстовое поле появившегося диалогового окна и нажмите OK.
-
-</details>
 
 ## Архитектура приложения
 ___
