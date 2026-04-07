@@ -1,5 +1,6 @@
 package ru.yandex.practicum.posts.service;
 
+import jakarta.validation.ValidationException;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.stereotype.Service;
@@ -13,7 +14,6 @@ import ru.yandex.practicum.posts.dto.PostUpdateDto;
 import ru.yandex.practicum.posts.mapper.PostMapper;
 import ru.yandex.practicum.posts.model.Post;
 import ru.yandex.practicum.posts.repository.PostRepository;
-import ru.yandex.practicum.tags.mapper.TagMapper;
 import ru.yandex.practicum.tags.model.Tag;
 import ru.yandex.practicum.tags.repository.TagRepository;
 
@@ -26,23 +26,29 @@ import java.util.stream.Collectors;
 @Service
 public class PostServiceImpl implements PostService {
 
+    final int MAX_POST_TEXT_LENGTH = 256;
+
     private final PostRepository postRepository;
     private final TagRepository tagRepository;
-    private final CommentRepository commentRepository;
 
     public PostServiceImpl(PostRepository postRepository, TagRepository tagRepository, CommentRepository commentRepository) {
         this.postRepository = postRepository;
         this.tagRepository = tagRepository;
-        this.commentRepository = commentRepository;
     }
 
     @Override
     @Transactional
     public PostDto createPost(PostCreateDto postCreateDto) {
+        validatePostTextLength(postCreateDto.getText());
+
         Post post = PostMapper.toPost(postCreateDto);
-        Post createdPost = postRepository.createPost(post);
+
+        Post createdPost = postRepository.createPost(post).orElseThrow(
+                () -> new NotFoundException("Post was not created"));
+
         List<Tag> tags = tagRepository.saveTagsByPostId(createdPost.getId(), post.getTags());
         createdPost.setTags(tags);
+
         return PostMapper.toPostDto(createdPost);
     }
 
@@ -50,16 +56,28 @@ public class PostServiceImpl implements PostService {
     @Transactional
     public PostDto updatePostById(PostUpdateDto postUpdateDto) {
         Post post = postRepository.findPostById(postUpdateDto.getId()).orElseThrow(
-                () -> new NotFoundException(String.format("Post not found by id = %d", postUpdateDto.getId())));
+                () -> new NotFoundException(
+                        String.format("Post not found by id = %d", postUpdateDto.getId()))
+        );
+
+        validatePostTextLength(postUpdateDto.getText());
 
         post.setTitle(Objects.requireNonNullElse(postUpdateDto.getTitle(), post.getTitle()));
         post.setText(Objects.requireNonNullElse(postUpdateDto.getText(), post.getText()));
-        if (!postUpdateDto.getTags().isEmpty()) {
+
+        if (postUpdateDto.getTags() != null) {
             List<Tag> updatedTags = tagRepository.updateTagsByPostId(
-                    postUpdateDto.getId(), TagMapper.toTagList(postUpdateDto.getTags()));
+                    postUpdateDto.getId(),
+                    postUpdateDto.getTags()
+            );
             post.setTags(updatedTags);
         }
-        return PostMapper.toPostDto(postRepository.updatePostById(post));
+
+        Post updatedPost = postRepository.updatePostById(post).orElseThrow(
+                () -> new NotFoundException("Post was not updated")
+        );
+
+        return PostMapper.toPostDto(updatedPost);
     }
 
     @Override
@@ -90,11 +108,13 @@ public class PostServiceImpl implements PostService {
             totalElements = postRepository.countPostsByTitleWithoutTags(titleSearch);
         }
 
-        boolean hasPrev = pageNumber > 0;
-        boolean hasNext = pageNumber < (totalElements + pageSize - 1) / pageSize;
-        int lastPage = (int) ((totalElements + pageSize- 1) / pageSize);
+        long totalPages = (totalElements + pageSize - 1) / pageSize;
 
-        return PostMapper.toPagedPostsResponse(posts, hasPrev, hasNext, lastPage);
+        boolean hasPrev = pageNumber > 0;
+        boolean hasNext = pageNumber + 1 < totalPages;
+        int lastPage = totalPages == 0 ? 0 : (int) (totalPages - 1);
+
+        return PostMapper.toPagedPostResponse(posts, hasPrev, hasNext, lastPage);
     }
 
     @Override
@@ -106,18 +126,19 @@ public class PostServiceImpl implements PostService {
     }
 
     @Override
+    @Transactional
     public void deletePostById(Long postId) {
-        postRepository.deletePostById(postId);
+        int deletedRows = postRepository.deletePostById(postId);
+        if (deletedRows == 0) {
+            throw new NotFoundException(String.format("Post not found by id = %d", postId));
+        }
     }
 
     @Override
     @Transactional
     public PostDto addLikeToPost(Long postId) {
-        Post post = postRepository.findPostById(postId).orElseThrow(
+        Post post = postRepository.addLikeToPost(postId).orElseThrow(
                 () -> new NotFoundException(String.format("Post not found by id = %d", postId)));
-
-        int likes = post.getLikesCount() + 1;
-        post.setLikesCount(likes);
 
         return PostMapper.toPostDto(post);
     }
@@ -141,5 +162,15 @@ public class PostServiceImpl implements PostService {
                 .filter(s -> s.startsWith("#"))
                 .map(s -> s.substring(1))
                 .collect(Collectors.toList());
+    }
+
+    private void validatePostTextLength(String text) {
+        if (text != null && text.length() > MAX_POST_TEXT_LENGTH) {
+            throw new ValidationException(
+                    String.format(
+                            "Post text exceeds maximum length of %d characters. Current post's text length is %d characters.",
+                            MAX_POST_TEXT_LENGTH,
+                            text.length()));
+        }
     }
 }
