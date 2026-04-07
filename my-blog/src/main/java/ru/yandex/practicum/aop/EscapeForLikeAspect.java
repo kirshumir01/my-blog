@@ -47,6 +47,5 @@ public class EscapeForLikeAspect {
                 .replace("\\", "\\\\")
                 .replace("%", "\\%")
                 .replace("_", "\\_");
-
     }
 }
